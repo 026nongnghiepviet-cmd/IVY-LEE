@@ -52,6 +52,14 @@ function parse(text){
  r.addressOld=field(/(?:^|\n)\s*(?:ĐC\s*CŨ|ĐỊA\s*CHỈ\s*CŨ|Địa chỉ|ĐC)\s*:[ \t]*([^\r\n]*)/im);
  r.addressNew=field(/(?:^|\n)\s*(?:ĐC\s*MỚI|ĐỊA\s*CHỈ\s*MỚI)\s*:[ \t]*([^\r\n]*)/im);
  r.trackingCode=field(/(?:^|\n)[ \t]*(?:Mã\s*vận\s*đơn|MVD|Tracking(?:\s*(?:code|number))?)[ \t]*:[ \t]*\*{0,2}([A-Za-z0-9_-]{5,100})/im).toUpperCase();
+ // V1.9.3: Tự nhận diện KMS + 8–20 chữ số ngay cả khi người dùng dán mã riêng
+ // (ví dụ KMS10073182126500). Nếu có nhiều mã KMS khác nhau trong một nội dung,
+ // không đoán mã nào thuộc đơn: yêu cầu kiểm tra thủ công.
+ if(!r.trackingCode){
+  var kmsMatches=Array.from(t.matchAll(/(?:^|[^A-Za-z0-9])(KMS[0-9]{8,20})(?![A-Za-z0-9])/gim)).map(function(hit){return hit[1].toUpperCase();});
+  var uniqueKms=uniq(kmsMatches);
+  if(uniqueKms.length===1)r.trackingCode=uniqueKms[0];
+ }
  // Conservative fallback for raw four-line customer messages: only unambiguous candidates.
  var lines=t.split(/\n/).map(function(x){return str(x).replace(/^\*+|\*+$/g,"");}).filter(Boolean);
  if(!r.phone){var loosePhone=t.match(/(?:^|\D)(0\d{9}|84\d{9})(?!\d)/);if(loosePhone)r.phone=loosePhone[1];}
@@ -396,7 +404,7 @@ function syncPasteToForm(raw){
   if(!state.pasteText.trim())box.textContent="Nhập hoặc dán nội dung; khung bên phải sẽ tự điền.";
   else{
    var found=["customerName","phone","addressOld","addressNew","sku"].filter(function(k){return !!parsed[k];}).length;
-   box.textContent="Đã tự nhận diện "+found+"/5 trường chính"+(parsed.sku?" · "+parsed.sku+" → "+(COMPANY[parsed.company]||"Chưa xác định"):"")+" · Chưa lưu Firebase.";
+   box.textContent="Đã tự nhận diện "+found+"/5 trường chính"+(parsed.sku?" · "+parsed.sku+" → "+(COMPANY[parsed.company]||"Chưa xác định"):"")+(parsed.trackingCode?" · Mã vận đơn: "+parsed.trackingCode:"")+" · Chưa lưu Firebase.";
   }
  }
  return parsed;
@@ -411,7 +419,21 @@ function readForm(){
  ["customerName","phone","addressOld","addressNew","productName","sku","quantity","unit","price","status","company","proof","trackingCode","note","messengerPageId"].forEach(function(k){if(el("om-f-"+k))r[k]=el("om-f-"+k).value;});
  r.autoSendShipping=!!(el("om-f-autoSendShipping")&&el("om-f-autoSendShipping").checked);return clean(r);
 }
-function standard(r){return 'Khách hàng: '+r.customerName+'\nSĐT: '+r.phone+'\nĐC CŨ: '+r.addressOld+'\nĐC MỚI: '+(r.addressNew||"")+'\n'+r.quantity+' '+r.unit+' '+r.productName+(r.sku?' - '+r.sku:"");}
+function standard(r){
+ // V1.9.3: Nội dung đơn chuẩn dùng chung cho xem trước, chi tiết và sao chép.
+ return 'Khách hàng: '+r.customerName+'\nSĐT: '+r.phone+'\nĐC CŨ: '+r.addressOld+
+  '\nĐC MỚI: '+(r.addressNew||"")+'\n'+r.quantity+' '+r.unit+' '+r.productName+
+  (r.sku?' - '+r.sku:"")+(r.trackingCode?'\nMã vận đơn: '+r.trackingCode:"");
+}
+function fullOrderDetail(r){
+ return standard(r)+'\n\nGhi nhận: '+formatTime(r.createdAtMs)+
+  '\nCập nhật: '+formatTime(r.updatedAtMs)+
+  '\nTrạng thái: '+(STATUS[r.status]||r.status||"Chưa xác định")+
+  '\nCông ty: '+(COMPANY[r.company]||r.company||"Chưa xác định")+
+  '\nĐơn giá: '+(r.price?money(r.price):"Chưa xác định")+
+  '\nBằng chứng: '+(r.proof||"Chưa có")+
+  (r.note?'\nGhi chú: '+r.note:"");
+}
 function modal(title,content){var prev=el("om-modal");if(prev)prev.remove();var a=document.createElement("div");a.className="om-modal";a.id="om-modal";a.innerHTML='<div class="om-modal-card"><div class="om-actions" style="justify-content:space-between"><b>'+esc(title)+'</b><button class="om-btn" data-om-action="closeModal">Đóng ×</button></div>'+content+'</div>';el("om-app-v1").appendChild(a);}
 function findCachedOrderById(id){
  var rows=state.rows.concat(state.searchRows);
@@ -556,8 +578,7 @@ async function messengerAction(action,id){
 }
 function view(id){
  var r=findCachedOrderById(id);if(!r)return;
- modal("Chi tiết đơn hàng",'<pre style="white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.8;background:#f8fafc;padding:14px;border-radius:12px">'+esc(standard(r))+'</pre>'+
- '<p class="om-subtle">Ghi nhận: '+esc(formatTime(r.createdAtMs))+' · Cập nhật: '+esc(formatTime(r.updatedAtMs))+'<br>Trạng thái: '+esc(STATUS[r.status])+' · Công ty: '+esc(COMPANY[r.company])+' · Đơn giá: '+(r.price?money(r.price):"Chưa xác định")+' · Mã vận đơn: '+esc(r.trackingCode||"Chưa có")+' · Bằng chứng: '+esc(r.proof||"Chưa có")+'</p>'+
+ modal("Chi tiết đơn hàng",'<pre style="white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.8;background:#f8fafc;padding:14px;border-radius:12px">'+esc(fullOrderDetail(r))+'</pre>'+
  '<div class="om-actions"><button class="om-btn" data-om-action="copy" data-om-id="'+esc(id)+'">Sao chép</button><button class="om-btn" data-om-action="copyTrackingMessage" data-om-id="'+esc(id)+'" '+(!r.trackingCode?'disabled title="Đơn chưa có mã vận đơn"':'')+'>Sao chép tin vận đơn</button><button class="om-btn" data-om-action="linkMessenger" data-om-id="'+esc(id)+'" '+(!editable()?"disabled":"")+'>🔗 Liên kết thủ công</button><button class="om-btn" data-om-action="messengerStatus" data-om-id="'+esc(id)+'" '+(!editable()?"disabled":"")+'>📨 Kiểm tra tự gửi</button><button class="om-btn danger" data-om-action="unlinkMessenger" data-om-id="'+esc(id)+'" '+(!editable()?"disabled":"")+'>Tắt tự gửi</button><button class="om-btn primary" data-om-action="edit" data-om-id="'+esc(id)+'" '+(!editable()?"disabled":"")+'>Chỉnh sửa</button><button class="om-btn danger" data-om-action="deleteOrder" data-om-id="'+esc(id)+'" '+(!editable()||state.deleting?"disabled":"")+'>Xóa đơn</button></div>');
 }
 function getRecord(id,r){
@@ -884,7 +905,14 @@ function click(e){
  if(action==="showUnknownCompany"){state.showUnknownCompany=true;state.statCompany="";state.statSku="";render();var target=el("om-unknown-orders");if(target&&target.scrollIntoView)target.scrollIntoView({behavior:"smooth",block:"start"});}
  if(action==="preview"){var r=readForm();modal("Bản soạn đơn",'<pre style="white-space:pre-wrap;line-height:1.8;padding:14px;background:#f8fafc">'+esc(standard(r))+'</pre>');}
  if(action==="closeModal"){if(el("om-modal"))el("om-modal").remove();}
- if(action==="copy"){var r=findCachedOrderById(id);if(r&&navigator.clipboard)navigator.clipboard.writeText(standard(r)).then(function(){notify("Đã sao chép đơn.");});}
+ if(action==="copy"){
+  var r=findCachedOrderById(id);
+  if(!r)return notify("Không tìm thấy đơn hàng cần sao chép.",true);
+  if(!navigator.clipboard||!navigator.clipboard.writeText)return notify("Trình duyệt không hỗ trợ sao chép tự động.",true);
+  navigator.clipboard.writeText(fullOrderDetail(r)).then(function(){
+   notify("Đã sao chép toàn bộ chi tiết đơn hàng"+(r.trackingCode?" kèm mã vận đơn.":"."));
+  }).catch(function(e){notify("Không sao chép được: "+str(e&&e.message||e),true);});
+ }
  if(action==="copyMessengerPair"){
   var text=state.messengerPairText;
   if(!text)return;
@@ -955,6 +983,6 @@ function init(){
  mount();
  if(!state.securityChecked&&!state.loading&&viewable())load(false);if(editable()&&!state.pageCatalogLoaded&&!state.pageLoadBusy)loadMessengerPages(false);
 }
-window.MKTOrderManagementV1={version:"1.9.2",init:init,parse:parse,load:load,companyBySku:companyBySku};
+window.MKTOrderManagementV1={version:"1.9.3",init:init,parse:parse,load:load,companyBySku:companyBySku};
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
 })();
