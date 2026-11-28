@@ -426,7 +426,7 @@ function standard(r){
   (r.sku?' - '+r.sku:"")+(r.trackingCode?'\nMã vận đơn: '+r.trackingCode:"");
 }
 function fullOrderDetail(r){
- return standard(r)+'\n\nGhi nhận: '+formatTime(r.createdAtMs)+
+ return standard(r)+(r.trackingCode?'':'\nMã vận đơn: Chưa có')+'\n\nGhi nhận: '+formatTime(r.createdAtMs)+
   '\nCập nhật: '+formatTime(r.updatedAtMs)+
   '\nTrạng thái: '+(STATUS[r.status]||r.status||"Chưa xác định")+
   '\nCông ty: '+(COMPANY[r.company]||r.company||"Chưa xác định")+
